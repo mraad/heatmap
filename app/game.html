@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>A Week at Sea</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><polygon points='16,2 28,9 28,23 16,30 4,23 4,9' fill='%233f8fa8' stroke='%23d9b45a' stroke-width='3'/><path d='M9 19h14l-3 4h-8z' fill='%23f3e6c4'/><path d='M16 8v10h6z' fill='%23f3e6c4'/></svg>" />
+    <style>
+      :root { --hud: rgba(18, 24, 33, 0.9); --edge: #d9b45a; --ink: #efe6cf; --dim: #a9a08a; }
+      html, body { height: 100%; margin: 0; overflow: hidden; background: #15191f; }
+      canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+      canvas.drag { cursor: grabbing; }
+      .hud { position: absolute; background: var(--hud); color: var(--ink); font: 13px/1.4 "Palatino Linotype", Palatino, Georgia, serif;
+             border: 1px solid var(--edge); border-radius: 6px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45); }
+      #home { top: 12px; left: 12px; padding: 6px 10px; color: var(--ink); text-decoration: none; }
+      #home:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--edge); outline-offset: 2px; }
+      #panel { top: 12px; right: 12px; width: 250px; padding: 10px 14px; }
+      #panel h1 { font-size: 18px; margin: 0 0 2px; letter-spacing: 0.04em; color: var(--edge); font-weight: normal; }
+      #panel .sub { color: var(--dim); margin: 0 0 8px; font-size: 12px; }
+      #panel dl { display: grid; grid-template-columns: auto auto; gap: 2px 10px; margin: 0 0 8px; }
+      #panel dt { color: var(--dim); } #panel dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+      .legend { display: grid; grid-template-columns: repeat(2, auto); gap: 3px 10px; font-size: 12px; color: var(--dim); }
+      .legend i { display: inline-block; width: 12px; height: 10px; margin-right: 5px; border: 1px solid rgba(0, 0, 0, 0.4);
+                  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); vertical-align: -1px; }
+      #bar { left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 8px 12px; width: min(760px, calc(100% - 40px)); box-sizing: border-box; }
+      #bar button { background: #2a3443; color: var(--ink); border: 1px solid var(--edge); border-radius: 4px; font: inherit; padding: 3px 10px; cursor: pointer; }
+      #bar input { flex: 1; accent-color: var(--edge); min-width: 0; }
+      #turn { min-width: 300px; font-variant-numeric: tabular-nums; }
+      #tip { pointer-events: none; padding: 6px 9px; font-size: 12px; white-space: nowrap; }
+      @media (max-width: 700px) { #panel { width: 190px; } #turn { min-width: 0; font-size: 11px; } }
+    </style>
+    <script type="module" src="./game.js"></script>
+  </head>
+  <body>
+    <canvas id="map"></canvas>
+    <a id="home" class="hud" href="./">← Home</a>
+    <div id="panel" class="hud">
+      <h1>A Week at Sea</h1>
+      <p class="sub">AIS pings as a turn-based strategy map. One turn = one hour.</p>
+      <dl>
+        <dt>Pings this turn</dt><dd id="s-pings">…</dd>
+        <dt>Ships on the board</dt><dd id="s-units">…</dd>
+        <dt>Sea explored</dt><dd id="s-explored">…</dd>
+        <dt>Busiest port</dt><dd id="s-port">…</dd>
+      </dl>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div id="bar" class="hud">
+      <button id="play" type="button" aria-label="Play">▶</button>
+      <button id="prev" type="button" aria-label="Previous turn">−1</button>
+      <button id="next" type="button" aria-label="Next turn">+1</button>
+      <input id="slider" type="range" min="0" value="0" aria-label="Turn" />
+      <span id="turn">Loading the board…</span>
+    </div>
+    <div id="tip" class="hud" hidden></div>
+  </body>
+</html>
