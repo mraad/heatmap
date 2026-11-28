@@ -73,76 +73,82 @@ def score(stats: list[tuple[int, int, float, float]]) -> list[dict]:
 _toy = score([(2, 1, 1.0, -3.0), (3, 1, 0.5, -2.0), (4, 1, 0.0, -1.0)])
 assert [t["S"] for t in _toy] == [0.0, 0.25, 0.0], _toy  # extremes score 0, the balance wins
 
-con = duckdb.connect()
-con.execute("INSTALL h3 FROM community; LOAD h3; INSTALL spatial; LOAD spatial;")
-con.execute("CREATE TABLE p AS SELECT MMSI, LAT, LON, BaseDateTime FROM read_csv($src)", {"src": SRC})
-# AIS uses lat 91 / lon 181 for "not available"; h3 hashes those to a wrong cell, and NULL gives a NULL cell.
-dropped = con.execute(
-    "DELETE FROM p WHERE NOT coalesce(LAT BETWEEN -90 AND 90 AND LON BETWEEN -180 AND 180, false)"
-).fetchone()[0]
-print(f"dropped {dropped:,} pings with a missing or invalid position")
 
-pings, vessels, lon0, lat0, lon1, lat1, t0, t1 = con.execute(
-    "SELECT count(*), count(DISTINCT MMSI), min(LON), min(LAT), max(LON), max(LAT), "
-    "strftime(min(BaseDateTime), '%Y-%m-%d'), strftime(max(BaseDateTime), '%Y-%m-%d') FROM p"
-).fetchone()
-print(f"pings={pings:,} vessels={vessels:,} dates {t0}..{t1} extent lon[{lon0}, {lon1}] lat[{lat0}, {lat1}]")
+def main():
+    con = duckdb.connect()
+    con.execute("INSTALL h3 FROM community; LOAD h3; INSTALL spatial; LOAD spatial;")
+    con.execute("CREATE TABLE p AS SELECT MMSI, LAT, LON, BaseDateTime FROM read_csv($src)", {"src": SRC})
+    # AIS uses lat 91 / lon 181 for "not available"; h3 hashes those to a wrong cell, and NULL gives a NULL cell.
+    dropped = con.execute(
+        "DELETE FROM p WHERE NOT coalesce(LAT BETWEEN -90 AND 90 AND LON BETWEEN -180 AND 180, false)"
+    ).fetchone()[0]
+    print(f"dropped {dropped:,} pings with a missing or invalid position")
 
-# Hash points once at REF. Score cells (g) and map cells are both parents of these, so they always agree.
-con.execute("CREATE TABLE q AS SELECT h3_latlng_to_cell(LAT, LON, $ref) AS cell, MMSI, count(*) AS n FROM p GROUP BY ALL",
-            {"ref": REF})
-con.execute("CREATE TABLE f AS SELECT cell, sum(n)::DOUBLE AS n FROM q GROUP BY cell")
-con.execute(
-    """CREATE TABLE g AS SELECT r, h3_cell_to_parent(cell, r::INT) AS cell, sum(n) AS n
-       FROM f, range($lo, $hi) t(r) GROUP BY ALL""",
-    {"lo": RES.start, "hi": RES.stop},
-)
-k = con.execute("SELECT floor(log2(max(n)))::INT + 1 FROM g").fetchone()[0]  # number of log2 count classes
-ss = con.execute("SELECT sum(n * n) FROM f").fetchone()[0]
-if k < 2:
-    raise SystemExit("Every cell holds 1 ping at every candidate resolution, so count variety is undefined. Use more data.")
-# shortcut: 7^(REF-r) children assumes hexagons; the 12 pentagons (mostly open ocean) are off by 1/7, negligible here
-stats = con.execute(
-    """SELECT r, count(*) AS cells, entropy(floor(log2(n))::INT) / log2($k) AS V,
-              log10(sum(n * n) / (pow(7, $ref - r) * $ss)) AS logP
-       FROM g GROUP BY r ORDER BY r""",
-    {"k": k, "ref": REF, "ss": ss},
-).fetchall()
-scores = score(stats)
-best = max(scores, key=lambda s: s["S"])
-res = best["r"]
-print("\nres      cells    V      log10P  Vn    Pn    Score")
-for s in scores:
-    print(f"{s['r']:>3} {s['cells']:>9,}  {s['V']:.3f}  {s['logP']:6.2f}  {s['Vn']:.2f}  {s['Pn']:.2f}  {s['S']:.3f}"
-          + ("  <- chosen" if s is best else ""))
+    pings, vessels, lon0, lat0, lon1, lat1, t0, t1 = con.execute(
+        "SELECT count(*), count(DISTINCT MMSI), min(LON), min(LAT), max(LON), max(LAT), "
+        "strftime(min(BaseDateTime), '%Y-%m-%d'), strftime(max(BaseDateTime), '%Y-%m-%d') FROM p"
+    ).fetchone()
+    print(f"pings={pings:,} vessels={vessels:,} dates {t0}..{t1} extent lon[{lon0}, {lon1}] lat[{lat0}, {lat1}]")
 
-rows = con.execute(
-    """SELECT h3_h3_to_string(cell), n, v, h3_cell_to_boundary_wkt(cell)
-       FROM (SELECT h3_cell_to_parent(cell, $r) AS cell, sum(n)::BIGINT AS n, count(DISTINCT MMSI) AS v FROM q GROUP BY 1)
-       ORDER BY n""",
-    {"r": res},
-).fetchall()
-assert sum(n for _, n, _, _ in rows) == pings, "cell counts must sum to total pings"
+    # Hash points once at REF. Score cells (g) and map cells are both parents of these, so they always agree.
+    con.execute("CREATE TABLE q AS SELECT h3_latlng_to_cell(LAT, LON, $ref) AS cell, MMSI, count(*) AS n FROM p GROUP BY ALL",
+                {"ref": REF})
+    con.execute("CREATE TABLE f AS SELECT cell, sum(n)::DOUBLE AS n FROM q GROUP BY cell")
+    con.execute(
+        """CREATE TABLE g AS SELECT r, h3_cell_to_parent(cell, r::INT) AS cell, sum(n) AS n
+           FROM f, range($lo, $hi) t(r) GROUP BY ALL""",
+        {"lo": RES.start, "hi": RES.stop},
+    )
+    k = con.execute("SELECT floor(log2(max(n)))::INT + 1 FROM g").fetchone()[0]  # number of log2 count classes
+    ss = con.execute("SELECT sum(n * n) FROM f").fetchone()[0]
+    if k < 2:
+        raise SystemExit("Every cell holds 1 ping at every candidate resolution, so count variety is undefined. Use more data.")
+    # shortcut: 7^(REF-r) children assumes hexagons; the 12 pentagons (mostly open ocean) are off by 1/7, negligible here
+    stats = con.execute(
+        """SELECT r, count(*) AS cells, entropy(floor(log2(n))::INT) / log2($k) AS V,
+                  log10(sum(n * n) / (pow(7, $ref - r) * $ss)) AS logP
+           FROM g GROUP BY r ORDER BY r""",
+        {"k": k, "ref": REF, "ss": ss},
+    ).fetchall()
+    scores = score(stats)
+    best = max(scores, key=lambda s: s["S"])
+    res = best["r"]
+    print("\nres      cells    V      log10P  Vn    Pn    Score")
+    for s in scores:
+        print(f"{s['r']:>3} {s['cells']:>9,}  {s['V']:.3f}  {s['logP']:6.2f}  {s['Vn']:.2f}  {s['Pn']:.2f}  {s['S']:.3f}"
+              + ("  <- chosen" if s is best else ""))
 
-counts = [n for _, n, _, _ in rows]
-breaks = quantile_breaks(counts, len(VIRIDIS))
-h3s, ns, vs, wkts = zip(*rows)
-con.execute(
-    """CREATE TABLE cells AS
-       SELECT h3, pings::INTEGER AS pings, vessels::INTEGER AS vessels, ST_GeomFromText(wkt) AS geometry
-       FROM (SELECT unnest($h) AS h3, unnest($n) AS pings, unnest($v) AS vessels, unnest($w) AS wkt)""",
-    {"h": list(h3s), "n": list(ns), "v": list(vs),
-     "w": ["POLYGON ((" + ", ".join(f"{x} {y}" for x, y in ring(w)) + "))" for w in wkts]},
-)
-meta = {
-    "resolution": res, "pings": pings, "vessels": vessels, "cells": len(rows), "dates": [t0, t1],
-    "min": counts[0], "breaks": breaks, "colors": pick_colors(len(breaks) + 1),
-    "scores": [{"r": s["r"], "cells": s["cells"], "S": round(s["S"], 3)} for s in scores],
-}
-APP.mkdir(exist_ok=True)
-# DuckDB spatial writes the GEOMETRY column as WKB plus GeoParquet "geo" metadata.
-# ArcGIS ParquetLayer reads only uncompressed, snappy or gzip (not zstd); gzip is smallest of those.
-out = str(APP / "cells.parquet").replace("'", "''")  # SQL string literal: escape quotes in the path
-con.execute(f"COPY cells TO '{out}' (FORMAT parquet, COMPRESSION gzip)")
-(APP / "meta.json").write_text(json.dumps(meta, indent=1))
-print(f"wrote {APP}/cells.parquet ({len(rows):,} cells) and meta.json (breaks {breaks})")
+    rows = con.execute(
+        """SELECT h3_h3_to_string(cell), n, v, h3_cell_to_boundary_wkt(cell)
+           FROM (SELECT h3_cell_to_parent(cell, $r) AS cell, sum(n)::BIGINT AS n, count(DISTINCT MMSI) AS v FROM q GROUP BY 1)
+           ORDER BY n""",
+        {"r": res},
+    ).fetchall()
+    assert sum(n for _, n, _, _ in rows) == pings, "cell counts must sum to total pings"
+
+    counts = [n for _, n, _, _ in rows]
+    breaks = quantile_breaks(counts, len(VIRIDIS))
+    h3s, ns, vs, wkts = zip(*rows)
+    con.execute(
+        """CREATE TABLE cells AS
+           SELECT h3, pings::INTEGER AS pings, vessels::INTEGER AS vessels, ST_GeomFromText(wkt) AS geometry
+           FROM (SELECT unnest($h) AS h3, unnest($n) AS pings, unnest($v) AS vessels, unnest($w) AS wkt)""",
+        {"h": list(h3s), "n": list(ns), "v": list(vs),
+         "w": ["POLYGON ((" + ", ".join(f"{x} {y}" for x, y in ring(w)) + "))" for w in wkts]},
+    )
+    meta = {
+        "resolution": res, "pings": pings, "vessels": vessels, "cells": len(rows), "dates": [t0, t1],
+        "min": counts[0], "breaks": breaks, "colors": pick_colors(len(breaks) + 1),
+        "scores": [{"r": s["r"], "cells": s["cells"], "S": round(s["S"], 3)} for s in scores],
+    }
+    APP.mkdir(exist_ok=True)
+    # DuckDB spatial writes the GEOMETRY column as WKB plus GeoParquet "geo" metadata.
+    # ArcGIS ParquetLayer reads only uncompressed, snappy or gzip (not zstd); gzip is smallest of those.
+    out = str(APP / "cells.parquet").replace("'", "''")  # SQL string literal: escape quotes in the path
+    con.execute(f"COPY cells TO '{out}' (FORMAT parquet, COMPRESSION gzip)")
+    (APP / "meta.json").write_text(json.dumps(meta, indent=1))
+    print(f"wrote {APP}/cells.parquet ({len(rows):,} cells) and meta.json (breaks {breaks})")
+
+
+if __name__ == "__main__":
+    main()

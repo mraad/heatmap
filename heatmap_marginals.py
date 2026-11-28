@@ -79,7 +79,7 @@ FAVICON = (
     '</svg>">'
 )
 html = chart.to_html()
-assert "<head>" in html, "Altair HTML template changed; favicon not inserted"
-out = Path(__file__).with_suffix(".html")
-out.write_text(html.replace("<head>", "<head>\n  " + FAVICON, 1))
+assert "<head>" in html and "<body>" in html, "Altair HTML template changed; favicon or Home link not inserted"
+out = Path(__file__).parent / "app" / "heatmap.html"  # served by serve.py next to the other apps
+out.write_text(html.replace("<head>", "<head>\n  " + FAVICON, 1).replace("<body>", '<body>\n  <a href="./">← Home</a>', 1))
 print(f"Wrote {out}")

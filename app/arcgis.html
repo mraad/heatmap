@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AIS crossfilter (ArcGIS + DuckDB-WASM)</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='4' fill='%23222'/><circle cx='10' cy='12' r='3' fill='%2321918c'/><circle cx='20' cy='9' r='3' fill='%23fde725'/><circle cx='15' cy='21' r='3' fill='%23fde725'/><circle cx='24' cy='22' r='3' fill='%235ec962'/></svg>" />
+    <style>
+      html, body { height: 100%; margin: 0; }
+      arcgis-map { height: 100%; }
+      #panel {
+        background: rgba(20, 20, 20, 0.88); color: #ddd; font: 12px/1.4 system-ui, sans-serif;
+        padding: 10px 12px; width: 560px;
+      }
+      #panel h1 { font-size: 14px; margin: 0 0 4px; }
+      #panel a { color: #9ecbff; }
+      #panel p { margin: 2px 0 6px; color: #aaa; }
+      #charts text { fill: #bbb; font: 10px system-ui, sans-serif; }
+      #charts .bar { fill: #9E9E9E; }
+      #charts .bar.out { fill: #4a4a4a; }
+      #charts .cell.hot { stroke: #fff; stroke-width: 2; }
+      #charts .hit { fill: transparent; cursor: crosshair; }
+      #charts .sel { fill: rgba(255, 255, 255, 0.12); stroke: #fff; stroke-dasharray: 3 2; pointer-events: none; }
+    </style>
+    <script type="module" src="https://js.arcgis.com/5.2/"></script>
+    <script type="module" src="./arcgis.js"></script>
+  </head>
+  <body>
+    <arcgis-map center="-95, 37" zoom="4">
+      <arcgis-zoom slot="top-left"></arcgis-zoom>
+      <div id="panel" slot="top-right">
+        <h1><a href="./">← Home</a> · AIS pings: day × hour crossfilter (ArcGIS + DuckDB-WASM)</h1>
+        <p id="status">Loading DuckDB-WASM and points.parquet…</p>
+        <svg id="charts" width="560" height="272"></svg>
+        <p>Hover a cell: highlight its pings. Drag on a bar chart: filter. Pan or zoom: charts count only the map extent. Click a bar chart: clear its filter.</p>
+      </div>
+    </arcgis-map>
+  </body>
+</html>

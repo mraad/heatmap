@@ -1,11 +1,13 @@
 # AIS heatmap and H3 map
 
-This project makes two visualizations of AIS vessel pings:
+This project makes four web views of AIS vessel pings. A landing page (`app/index.html`) links to each view:
 
-1. A day-of-week × hour heatmap with marginal bar charts (`heatmap_marginals.html`).
-2. A web map of pings per H3 cell (`app/`).
+1. A web map of pings per H3 cell (`app/map.html`).
+2. A day-of-week × hour heatmap with marginal bar charts (`app/heatmap.html`).
+3. A crossfilter app made with Mosaic (`app/mosaic.html`).
+4. A crossfilter app made with the ArcGIS Maps SDK (`app/arcgis.html`).
 
-DuckDB reads the source CSV files. Python scripts make the outputs. The web map uses the ArcGIS Maps SDK for JavaScript 5.2.
+DuckDB reads the source CSV files. Python scripts make the outputs. The maps use the ArcGIS Maps SDK for JavaScript 5.2. The crossfilter apps run DuckDB-WASM in the browser.
 
 <img src="docs/images/map-overview.png" alt="Web map: AIS pings per H3 cell, resolution 6, United States waters" width="720">
 
@@ -24,6 +26,9 @@ This document uses these terms. Each term has one meaning only.
 | Resolution | The H3 cell size, 0 (largest) to 15 (smallest). Each resolution step divides one cell into about 7 child cells. |
 | Reference grid | H3 resolution 11 (`REF`). The edge length is about 29 m. The scripts use it as the fine grid. |
 | MAUP | Modifiable Areal Unit Problem. Results change when the cell size changes. |
+| Slice | One H3 cell for one day of the week and one hour. The crossfilter apps use slices. |
+| Crossfilter | Linked charts. A selection in one chart filters the data of the other charts. |
+| DuckDB-WASM | DuckDB compiled to WebAssembly. It runs SQL in the browser. |
 | GeoParquet | A Parquet file with a geometry column in WKB and a `geo` metadata key. |
 
 ---
@@ -36,7 +41,7 @@ This document uses these terms. Each term has one meaning only.
 | Python | 3.11 or later. |
 | DuckDB (Python) | Installed by `uv`. The build script installs the `h3` (community) and `spatial` extensions. |
 | Web browser | A current browser with WebGL. The map loads the SDK from `https://js.arcgis.com/5.2/`. |
-| Network | The browser needs internet access for the SDK, the basemap, and the Vega scripts. |
+| Network | The browser needs internet access for the SDK, the basemap, the Vega scripts, Mosaic, and DuckDB-WASM (jsDelivr CDN). |
 | Data volume | The `data` volume must be mounted. The data is in `$AIS_DIR/`. |
 
 The workspace `python3` does not have `duckdb` or `altair`. Do not run the scripts with `python3`. Use `uv run`.
@@ -100,9 +105,10 @@ The build loads all pings into memory. One week of CSV files is 4.7 GB on disk.
 1. Open a terminal in the project folder.
 2. Run `uv run heatmap_marginals.py`.
 3. Read the day totals and the hour totals in the output.
-4. Open `heatmap_marginals.html` in a web browser.
+4. Start `serve.py` (section 8.1).
+5. Open `http://localhost:8765/heatmap.html` in a web browser.
 
-The script writes the HTML file next to the script. The working folder has no effect on the output path.
+The script writes `app/heatmap.html`. The working folder has no effect on the output path.
 
 ### 4.2 What the script does
 
@@ -111,7 +117,7 @@ The script writes the HTML file next to the script. The working folder has no ef
 3. The script prints the day totals and the hour totals.
 4. The script asserts that each set of totals is equal to the total ping count.
 5. Altair makes the chart.
-6. The script adds an inline SVG favicon to the HTML head. Then it saves the HTML file.
+6. The script adds an inline SVG favicon to the HTML head and a `← Home` link to the body. Then it saves the HTML file.
 
 Run time for one week of data is about 2 seconds.
 
@@ -315,14 +321,15 @@ For comparison, the same cells as GeoJSON were 9.6 MB. All sizes in this table a
 
 1. Open a terminal in the project folder.
 2. Run `python3 serve.py`.
-3. Open `http://localhost:8765/` in a web browser.
-4. Push `Ctrl+C` in the terminal to stop the server.
+3. Open `http://localhost:8765/` in a web browser. The landing page opens.
+4. Click `H3 map (traditional)`.
+5. Push `Ctrl+C` in the terminal to stop the server.
 
-Do not open `app/index.html` from the file system. The browser does not load module scripts from `file://`.
+Do not open the files in `app/` from the file system. The browser does not load module scripts from `file://`.
 
 Do not use `python3 -m http.server`. That server ignores HTTP Range requests. `ParquetLayer` reads the file with Range requests. With `http.server`, the layer stops with `Failed to parse file`.
 
-`serve.py` uses the Python standard library only. It adds Range support (`206 Partial Content`) to `http.server`. It also sends `Cache-Control: no-cache` with each file. Thus, after a rebuild, the browser does not show an old `meta.json` with the new cells. To use a different port, run `python3 serve.py 9000`.
+`serve.py` uses the Python standard library only. It adds Range support (`206 Partial Content`) to `http.server`. It also sends `Cache-Control: no-cache` with each file. Thus, after a rebuild, the browser does not show an old `meta.json` with the new cells. DuckDB-WASM also reads `points.parquet` with Range requests. To use a different port, run `python3 serve.py 9000`.
 
 ### 8.2 Map components
 
@@ -382,7 +389,97 @@ Use `data` with `ParquetFilesData`. The `urls` property of `ParquetLayer` is dep
 
 ---
 
-## 9. Self-checks
+## 9. Crossfilter apps
+
+The two crossfilter apps show the same data in linked views:
+
+- Top: pings per hour.
+- Center: pings per day × hour (heatmap).
+- Right: pings per day.
+- Map: the pings.
+
+Put the pointer on a heatmap cell. The map then highlights the pings of that day and hour.
+
+### 9.1 Choice of methods
+
+| Method | Source | Use in this project |
+|---|---|---|
+| Mosaic | Heer and Moritz, IEEE VIS 2023. | Linked views send their filters and aggregates to DuckDB as SQL. Mosaic keeps pre-aggregated indexes, so a brush stays fast on millions of rows. |
+| DuckDB-WASM | Kohn et al., VLDB 2022. | DuckDB runs in the browser. It reads Parquet over HTTP Range requests. Both apps use it. |
+| GPU filter | ArcGIS Maps SDK 5.2 (WebGL2). | `layerView.filter` and `layerView.featureEffect` change the drawn points. The layer does not load the data again. |
+
+### 9.2 Procedure: make the point data
+
+1. Open a terminal in the project folder.
+2. Run `uv run build_points.py`.
+3. Read the score table in the output.
+
+The script writes `app/points.parquet`. The run time for one week of data is about 3 seconds.
+
+### 9.3 Point data (`build_points.py`)
+
+The apps filter by day and hour. Thus, `build_points.py` selects the resolution with the MAUP score of section 6, but it counts slices, not cells. It imports `score()`, `REF`, and `RES` from `build_h3.py`. It uses the same position filter.
+
+Result for 2020-01-01 to 2020-01-07 (candidates 2 to 9):
+
+| Resolution | Slices | V | log10 P | Vn | Pn | Score |
+|---|---|---|---|---|---|---|
+| 5 | 435,189 | 0.800 | −3.43 | 0.72 | 0.40 | 0.289 |
+| 6 | 934,402 | 0.759 | −2.90 | 0.64 | 0.55 | 0.352 |
+| **7** | **2,040,988** | **0.692** | **−2.40** | **0.51** | **0.69** | **0.352** |
+| 8 | 4,390,517 | 0.577 | −1.85 | 0.29 | 0.84 | 0.243 |
+
+Resolution 6 and resolution 7 have almost the same score. More data can change the selection.
+
+| Column | Type | Content |
+|---|---|---|
+| `lon`, `lat` | FLOAT | Center of the H3 cell, in degrees. |
+| `dow` | UTINYINT | Day of the week, 1 (Monday) to 7 (Sunday). |
+| `hour` | UTINYINT | Hour (UTC), 0 to 23. |
+| `n` | INTEGER | Ping count of the slice. |
+
+The rows are sorted by `dow` and `hour`. The file has no WKB column. `ParquetLayer` reads `lon` and `lat` as point locations. This makes the file half the size (15.6 MB, gzip). The script asserts that the sum of `n` is equal to the valid ping count.
+
+### 9.4 Mosaic app (`app/mosaic.html`)
+
+<img src="docs/images/mosaic.png" alt="Mosaic app: the hovered cell Monday 12:00 shows red on the lon/lat raster" width="720">
+
+| Part | Specification |
+|---|---|
+| Library | `@uwdata/vgplot` 0.35.1. Mosaic loads DuckDB-WASM (`wasmConnector`). |
+| Table | `pts`, made from `points.parquet`, plus a `day` name column. |
+| Selections | `brush` (crossfilter: hour range, day range, map box). `hover` (day and hour of the cell under the pointer). |
+| Hour bars | `rectY` with `intervalX` on `hour`. Linear scale: hour h is the interval [h, h + 1]. |
+| Heatmap | `cell`, viridis, filtered by `brush`. |
+| Day bars | `rectX` with `intervalY` on `dow`. |
+| Map | Two `raster` marks on lon/lat, no basemap. Base: blue. Highlight: red, filtered by `hover`. The opacity is `ln(1 + sum(n))` per pixel. `intervalXY` sets a box filter. |
+
+Known limits of vgplot 0.35.1, and the workarounds:
+
+- The interval and nearest interactors need a scale with `invert()`. Band scales do not have it. Thus, the bars use linear scales. A `pointermove` handler gives the hovered heatmap cell.
+- A `raster` over 0 rows throws `Cannot read properties of undefined (reading 'forEach')`. Thus, `hover` does not use `{empty: true}`. A CSS rule hides the highlight raster while no cell is hovered.
+- A color fill on a `raster` also paints empty pixels. Thus, the rasters use a constant color and set the opacity.
+
+### 9.5 ArcGIS app (`app/arcgis.html`)
+
+<img src="docs/images/arcgis-crossfilter.png" alt="ArcGIS app: the hovered cell Monday 12:00 shows its pings with a bloom effect" width="720">
+
+| Part | Specification |
+|---|---|
+| Database | `@duckdb/duckdb-wasm` 1.33.1-dev114.0 (the version that Mosaic 0.35.1 uses). Table `pts` from `points.parquet`. |
+| Charts | SVG made by `arcgis.js`. Three SQL queries per change: pings per hour, per day, per day × hour. Each bar chart ignores its own brush. |
+| Map layer | `ParquetLayer` on the same file. `geometryEncoding: { type: "location", xField: "lon", yField: "lat" }`. Points of 2.5 px, colored by `n`. |
+| Brush | Drag on a bar chart. The charts use the range in SQL. The map uses it in `layerView.filter`. Click a bar chart to clear its brush. |
+| Hover | `layerView.featureEffect` with `dow = D AND hour = H`. Included: `bloom`. Excluded: `opacity(10%)`. One change per animation frame. |
+| Map extent | When the view stops, the extent becomes a lon/lat filter for the charts. |
+
+The app reads `points.parquet` two times: one time in DuckDB-WASM and one time in `ParquetLayer`.
+
+Measured in headless Chrome (software WebGL): load 2.0 s, three queries 21 to 83 ms.
+
+---
+
+## 10. Self-checks
 
 The project has no separate test suite. The scripts do these checks at each run. A run that completes is a passed test.
 
@@ -390,37 +487,43 @@ The project has no separate test suite. The scripts do these checks at each run.
 |---|---|
 | `heatmap_marginals.py` | The day totals are equal to the total ping count. |
 | `heatmap_marginals.py` | The hour totals are equal to the total ping count. |
-| `heatmap_marginals.py` | The Altair HTML has a `<head>` tag for the favicon. |
+| `heatmap_marginals.py` | The Altair HTML has a `<head>` tag for the favicon and a `<body>` tag for the Home link. |
 | `build_h3.py` | `ring()` keeps the antimeridian cell `851659affffffff` in one piece. |
 | `build_h3.py` | `quantile_breaks()` removes repeated breaks. |
 | `build_h3.py` | `score()` gives 0 at the two ends of the range. The middle wins. |
 | `build_h3.py` | The cell counts are equal to the total ping count. |
+| `build_points.py` | The slice counts are equal to the valid ping count. It also runs the `build_h3.py` checks when it imports that file. |
 | `serve.py` | `byte_range()` parses single, open, suffix, empty, multiple, and out-of-range `Range` headers correctly. Run `python3 -c "import serve"`. |
 
 ---
 
-## 10. Files
+## 11. Files
 
 | File | Purpose |
 |---|---|
-| `heatmap_marginals.py` | Makes `heatmap_marginals.html` with an inline SVG favicon. |
-| `build_h3.py` | Selects the H3 resolution. Writes `app/cells.parquet` and `app/meta.json`. |
+| `heatmap_marginals.py` | Makes `app/heatmap.html` with an inline SVG favicon. |
+| `build_h3.py` | Selects the H3 resolution. Writes `app/cells.parquet` and `app/meta.json`. Other scripts can import it: the build runs only in `main()`. |
+| `build_points.py` | Selects the slice resolution. Writes `app/points.parquet`. |
 | `serve.py` | Local web server with HTTP Range support. Serves `app/`. |
 | `fetch_ais_week.sh` | Downloads the AIS CSV files for 2020-01-01 to 2020-01-07 into the `data` volume. |
-| `app/index.html` | Page layout, styles, SDK script tag, and inline SVG favicon. |
-| `app/main.js` | Map, layer, renderer, popup, and info panel. |
+| `app/index.html` | Landing page. Links to the four views. |
+| `app/map.html` | H3 map: page layout, styles, SDK script tag, and inline SVG favicon. |
+| `app/main.js` | H3 map: map, layer, renderer, popup, and info panel. |
+| `app/heatmap.html` | Heatmap (generated). |
+| `app/mosaic.html`, `app/mosaic.js` | Mosaic crossfilter app. |
+| `app/arcgis.html`, `app/arcgis.js` | ArcGIS crossfilter app. |
 | `docs/images/` | Images for this document. |
 | `CLAUDE.md` | Notes for Claude Code. |
 | `.gitignore` | Excludes `__pycache__/`, `.DS_Store`, and `.claude/settings.local.json`. |
 
 ---
 
-## 11. Troubleshooting
+## 12. Troubleshooting
 
 | Symptom | Cause | Action |
 |---|---|---|
 | `ModuleNotFoundError: No module named 'duckdb'` | You ran the script with `python3`. | Run the script with `uv run`. |
-| The map page is blank. | You opened `index.html` from `file://`. | Start `serve.py`. Open `http://localhost:8765/`. |
+| A page is blank. | You opened a file in `app/` from `file://`. | Start `serve.py`. Open `http://localhost:8765/`. |
 | `ParquetLayer` error: `Failed to parse file`, `InvalidRangeRequest` | The server does not support Range requests. | Use `serve.py`. |
 | `ParquetLayer` error: `Compression codec zstd is unsupported` | The Parquet file uses zstd. | Write the file with `COMPRESSION gzip` or `snappy`. |
 | The layer loads, but no cells show. | The layer uses automatic geometry detection. | Set `geometryEncoding: { type: "wkb", field: "geometry" }`. |
@@ -432,21 +535,22 @@ The project has no separate test suite. The scripts do these checks at each run.
 
 ---
 
-## 12. Repository
+## 13. Repository
 
 The project is a local git repository. The branch is `main`. The repository has no remote.
 
-The repository includes the generated files `app/cells.parquet`, `app/meta.json`, and `heatmap_marginals.html`. Thus, the map and the heatmap work without the `data` volume. Each rebuild adds a new copy of `app/cells.parquet` (about 5 MB) to the history.
+The repository includes the generated files `app/cells.parquet`, `app/meta.json`, `app/points.parquet`, and `app/heatmap.html`. Thus, all views work without the `data` volume. Each rebuild adds a new copy of the Parquet files (about 5 MB and 16 MB) to the history.
 
 The repository does not include the AIS CSV files. `fetch_ais_week.sh` downloads them again.
 
-### 12.1 Procedure: update after a data change
+### 13.1 Procedure: update after a data change
 
 1. Run `uv run heatmap_marginals.py`.
 2. Run `uv run build_h3.py`.
-3. Copy the new numbers into sections 3, 4.3, 5.1, 6.5, and 7.1 of this document.
-4. Make the images in `docs/images/` again.
-5. Run `git add -A`.
-6. Run `git commit`.
+3. Run `uv run build_points.py`.
+4. Copy the new numbers into sections 3, 4.3, 5.1, 6.5, 7.1, and 9.3 of this document.
+5. Make the images in `docs/images/` again.
+6. Run `git add -A`.
+7. Run `git commit`.
 
 The tables in this document are copies of the script output. The scripts do not update this document.

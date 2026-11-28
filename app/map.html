@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AIS pings per H3 cell</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><polygon points='16,2 28,9 28,23 16,30 4,23 4,9' fill='%23fde725' stroke='%23440154' stroke-width='3'/></svg>" />
+    <style>
+      html, body { height: 100%; margin: 0; }
+      arcgis-map { height: 100%; }
+      #info {
+        background: rgba(20, 20, 20, 0.85); color: #eee; font: 13px/1.4 system-ui, sans-serif;
+        padding: 10px 12px; max-width: 300px;
+      }
+      #info h1 { font-size: 15px; margin: 0 0 6px; }
+      #info p { margin: 4px 0; }
+      #info table { border-collapse: collapse; font-size: 12px; color: #aaa; }
+      #info td { padding: 0 8px 0 0; text-align: right; }
+      #info tr.best { color: #fde725; font-weight: bold; }
+      #home { background: rgba(20, 20, 20, 0.85); color: #9ecbff; font: 13px system-ui, sans-serif; padding: 6px 10px; }
+    </style>
+    <script type="module" src="https://js.arcgis.com/5.2/"></script>
+    <script type="module" src="./main.js"></script>
+  </head>
+  <body>
+    <arcgis-map center="-105, 38" zoom="3">
+      <arcgis-zoom slot="top-left"></arcgis-zoom>
+      <a id="home" slot="top-left" href="./">← Home</a>
+      <div id="info" slot="top-right"></div>
+      <arcgis-legend slot="bottom-right"></arcgis-legend>
+    </arcgis-map>
+  </body>
+</html>

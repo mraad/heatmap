@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AIS crossfilter (Mosaic)</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='2' y='18' width='6' height='12' fill='%2321918c'/><rect x='10' y='8' width='6' height='22' fill='%23fde725'/><rect x='18' y='13' width='6' height='17' fill='%235ec962'/><rect x='26' y='22' width='4' height='8' fill='%23440154'/></svg>" />
+    <style>
+      body { margin: 0; padding: 12px 16px; font: 13px/1.4 system-ui, sans-serif; background: #fff; color: #222; }
+      header { display: flex; gap: 16px; align-items: baseline; }
+      h1 { font-size: 17px; margin: 0; }
+      #status { color: #666; }
+      #view { margin-top: 8px; }
+      /* Each raster is a <g aria-label="image">; the later one is the hover highlight. Show it only while a cell is hovered. */
+      .plot:not(.hovering) g[aria-label="image"] ~ g[aria-label="image"] { display: none; }
+      .plot.hovering g[aria-label="image"]:has(~ g[aria-label="image"]) { opacity: 0.3; }
+    </style>
+    <script type="module" src="./mosaic.js"></script>
+  </head>
+  <body>
+    <header>
+      <a href="./">← Home</a>
+      <h1>AIS pings: day × hour crossfilter (Mosaic + DuckDB-WASM)</h1>
+      <span id="status">Loading DuckDB-WASM and points.parquet…</span>
+    </header>
+    <p>Hover a heatmap cell to highlight its pings on the map. Drag on the bar charts or on the map to filter.</p>
+    <div id="view"></div>
+  </body>
+</html>

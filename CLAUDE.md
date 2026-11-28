@@ -4,25 +4,28 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Two local visualizations of US AIS vessel pings (NOAA MarineCadastre CSVs), both built with DuckDB. Local git repo (branch `main`, no remote); generated outputs (`app/cells.parquet`, `app/meta.json`, `heatmap_marginals.html`) are committed so the app runs without the data volume. No package manager config and no test suite. `README.md` is the full user documentation (STE100 style, images in `docs/images/`); keep it in sync with behavior changes.
+Four local web views of US AIS vessel pings (NOAA MarineCadastre CSVs), all built with DuckDB, linked from a landing page `app/index.html`. Local git repo (branch `main`, no remote); generated outputs (`app/cells.parquet`, `app/meta.json`, `app/points.parquet`, `app/heatmap.html`) are committed so the apps run without the data volume. No package manager config and no test suite. `README.md` is the full user documentation (STE100 style, images in `docs/images/`); keep it in sync with behavior changes.
 
-- `heatmap_marginals.py` → `heatmap_marginals.html`: day-of-week × hour heatmap with marginal bars (Altair / Vega-Lite).
-- `build_h3.py` → `app/cells.parquet` (GeoParquet) + `app/meta.json`, shown by `app/` (VanillaJS SPA on ArcGIS Maps SDK for JavaScript 5.2, CDN `https://js.arcgis.com/5.2/`).
+- `heatmap_marginals.py` → `app/heatmap.html`: day-of-week × hour heatmap with marginal bars (Altair / Vega-Lite).
+- `build_h3.py` → `app/cells.parquet` (GeoParquet) + `app/meta.json`, shown by `app/map.html` + `app/main.js` (VanillaJS on ArcGIS Maps SDK for JavaScript 5.2, CDN `https://js.arcgis.com/5.2/`).
+- `build_points.py` → `app/points.parquet`, shown by two crossfilter apps that both query it with DuckDB-WASM in the browser: `app/mosaic.html|js` (Mosaic vgplot) and `app/arcgis.html|js` (ArcGIS map + hand-written SVG charts).
 
 ## Commands
 
 Deps are not installed in the workspace `python3`. Each script has a PEP 723 header, so run it with `uv`:
 
 ```
-uv run heatmap_marginals.py                 # prints day/hour totals, writes heatmap_marginals.html
+uv run heatmap_marginals.py                 # prints day/hour totals, writes app/heatmap.html
 uv run build_h3.py                          # prints per-resolution stats, writes app/cells.parquet + app/meta.json
+uv run build_points.py                      # prints per-resolution slice scores, writes app/points.parquet (imports build_h3)
 python3 serve.py                            # serves app/ with HTTP Range support; open http://localhost:8765/
 ```
 
-- Do not open `app/index.html` from `file://`: browsers block its module scripts.
-- Do not use `python3 -m http.server`: it ignores Range requests, and `ParquetLayer` then fails with `Failed to parse file` / `InvalidRangeRequest`.
-- Tests: none separate. Each script asserts on every run (`serve.py` checks `byte_range()` at import: `python3 -c "import serve"`): totals sum to the row count, the Altair HTML has `<head>` (favicon insert), the antimeridian `ring()` case, the `quantile_breaks()` dedupe, and the `score()` toy case. A run that finishes is the test.
-- Run times for one week: heatmap ~2 s, build ~5 s.
+- Do not open `app/*.html` from `file://`: browsers block their module scripts.
+- Do not use `python3 -m http.server`: it ignores Range requests, and `ParquetLayer` then fails with `Failed to parse file` / `InvalidRangeRequest`. DuckDB-WASM also reads Parquet with Range requests.
+- `serve.py` serves only `app/`, so pages cannot reference `../docs/`.
+- Tests: none separate. Each script asserts on every run (`serve.py` checks `byte_range()` at import: `python3 -c "import serve"`): totals sum to the row count, the Altair HTML has `<head>` (favicon insert), the antimeridian `ring()` case, the `quantile_breaks()` dedupe, and the `score()` toy case, `build_points.py` slice counts sum to the valid pings. A run that finishes is the test.
+- Run times for one week: heatmap ~2 s, build_h3 ~5 s, build_points ~3 s.
 - Pyright reports `duckdb`/`altair` imports as unresolved. That is expected; `uv` supplies them at run time.
 
 ## Data
@@ -58,12 +61,20 @@ python3 serve.py                            # serves app/ with HTTP Range suppor
 - `ParquetLayer` needs explicit `geometryEncoding: { type: "wkb", field: "geometry" }`, `geometryType`, `spatialReference`. With auto-detection from the `geo` metadata, every geometry is `null` and nothing draws. Use `data: new ParquetFilesData({urls})`; `urls` on the layer is deprecated since 5.1.
 - Basemap is the key-free `Canvas/World_Dark_Gray_Base` tile service. The `arcgis/*` basemap styles need an API key.
 
+## Crossfilter apps
+
+- `build_h3.py` is importable: its pipeline is in `main()`; `build_points.py` imports `score`, `REF`, `RES`, `SRC`, `APP`. Keep module level free of side effects except the asserts.
+- `points.parquet` = (res-r cell centroid `lon`/`lat` FLOAT, `dow`, `hour` UTINYINT, `n`), sorted by dow, hour. r = MAUP argmax over (cell, dow, hour) slices (currently 7, 2,040,988 rows, 15.6 MB; res 6 ties within 0.001, so more data can flip it). No WKB column: `ParquetLayer` reads lon/lat with `geometryEncoding: {type: "location", xField, yField}`; WKB doubled the file.
+- CDN pins: `@uwdata/vgplot@0.35.1`, `@duckdb/duckdb-wasm@1.33.1-dev114.0` (the version mosaic-core 0.35.1 depends on; npm `latest` is a dev tag).
+- vgplot 0.35.1 quirks (in `mosaic.js`): interval/nearest interactors need `scale.invert`, which band scales lack (`t.invert is not a function`), so bars use linear scales with `x1: hour, x2: hour + 1`, and heatmap hover is a manual `pointermove` that calls `hover.update(...)`. A `raster` over 0 rows throws (`reading 'forEach'`), so `hover` has no `{empty: true}`; CSS hides the second `g[aria-label="image"]` while nothing is hovered. Raster color fills paint empty bins and a custom `colorRange` renders black, so rasters use constant fill + `fillOpacity: ln(1 + sum(n))`.
+- `arcgis.js`: crossfilter state `{hour, dow, bbox}`; each bar chart's query skips its own brush. Brushes → SQL and `layerView.filter`; hover → `layerView.featureEffect` (rAF-throttled); `view.stationary` extent → bbox clause. SQL is built from numbers only.
+
 ## Verifying the map
 
-Headless Chrome with `--virtual-time-budget` screenshots before the 96k polygons draw. Serve with `serve.py`. Use Playwright with `channel="chrome"` and `--use-angle=swiftshader --enable-unsafe-swiftshader`. Wait for the layer view to stop updating, plus ~20 s, before the screenshot.
+Headless Chrome with `--virtual-time-budget` screenshots before the 96k polygons draw. Serve with `serve.py`. Use Playwright with `channel="chrome"` and `--use-angle=swiftshader --enable-unsafe-swiftshader`. Wait for the layer view to stop updating, plus ~20 s, before the screenshot. Crossfilter apps: wait until `#status` shows the row/query text, then drive the pointer over the chart SVG (layout constants at the top of `arcgis.js`).
 
 ## Keeping docs in sync
 
-- README tables (sections 3, 4.3, 5.1, 6.5, 7.1) and the Mermaid ping count are hand-copied from script output; update them after any data or scoring change (procedure in README §12.1).
-- `docs/images/*.png` are regenerated by hand, not by a repo script: map shots with Playwright against `serve.py` (1200×750 viewport; overview, then `goTo({center: [-94.9, 29.4], zoom: 8})` and a click at the center for the popup); `heatmap.png` via `chart.save(..., ".png")` with `vl-convert-python`; `maup-score.png` is an Altair line chart of Vn, Pn, Score per resolution from the build's printed table.
-- Commit regenerated `app/cells.parquet`, `app/meta.json`, `heatmap_marginals.html` with the code change that produced them.
+- README tables (sections 3, 4.3, 5.1, 6.5, 7.1, 9.3) and the Mermaid ping count are hand-copied from script output; update them after any data or scoring change (procedure in README §13.1).
+- `docs/images/*.png` are regenerated by hand, not by a repo script: map shots with Playwright against `serve.py` (1200×750 viewport; overview, then `goTo({center: [-94.9, 29.4], zoom: 8})` and a click at the center for the popup); `heatmap.png` via `chart.save(..., ".png")` with `vl-convert-python`; `maup-score.png` is an Altair line chart of Vn, Pn, Score per resolution from the build's printed table; `mosaic.png` and `arcgis-crossfilter.png` are Playwright shots with the pointer on heatmap cell (Mon, 12).
+- Commit regenerated `app/cells.parquet`, `app/meta.json`, `app/points.parquet`, `app/heatmap.html` with the code change that produced them. A rebuild with unchanged data can still change `cells.parquet` bytes (row order among equal counts); compare its content before committing it.
