@@ -1,11 +1,12 @@
 # AIS heatmap and H3 map
 
-This project makes four web views of AIS vessel pings. A landing page (`app/index.html`) links to each view:
+This project makes five web views of AIS vessel pings. A landing page (`app/index.html`) links to each view:
 
 1. A web map of pings per H3 cell (`app/map.html`).
 2. A day-of-week × hour heatmap with marginal bar charts (`app/heatmap.html`).
 3. A crossfilter app made with Mosaic (`app/mosaic.html`).
 4. A crossfilter app made with the ArcGIS Maps SDK (`app/arcgis.html`).
+5. A turn-based strategy-game map of the week (`app/game.html`).
 
 DuckDB reads the source CSV files. Python scripts make the outputs. The maps use the ArcGIS Maps SDK for JavaScript 5.2. The crossfilter apps run DuckDB-WASM in the browser.
 
@@ -503,7 +504,69 @@ Measured in headless Chrome (software WebGL): load 2.0 s, three queries 21 to 83
 
 ---
 
-## 10. Self-checks
+## 10. Strategy-game map
+
+`app/game.html` shows the week as a turn-based hex strategy map. The look is original. It follows the genre (hex tiles, turns, fog of war, units, cities) and uses no art or names from a published game.
+
+<img src="docs/images/game.png" alt="Hex strategy map of the contiguous US at turn 168: blue water tiles, green and tan land tiles, dark fog over unexplored land, port markers with names and levels" width="720">
+
+### 10.1 Procedure: make the board
+
+1. Open a terminal in the project folder.
+2. Run `uv run build_game.py`.
+3. Read the tile counts in the output.
+
+The script writes `app/game.json` (3.0 MB). The run time for one week of data is about 4 seconds. The first run needs network access: DuckDB reads the Natural Earth land and lake files from GitHub.
+
+### 10.2 Board (`build_game.py`)
+
+| Item | Value |
+|---|---|
+| Tiles | H3 resolution 4 (edge about 22 km) inside lon −130 to −64, lat 22 to 51. 10,614 tiles. |
+| Water and land | A tile is land when its center is inside a Natural Earth 50m land polygon and not inside a lake polygon. 4,892 tiles are water. |
+| Coastal water | A water tile with a land tile in its first ring (`h3_grid_disk`). |
+| Land terrain | Decoration only: tundra north of latitude 47, desert in a box in the southwest, else grassland, forest, or hills from a hash of the cell. |
+| Turns | One turn per hour, from 2020-01-01 00:00 to 2020-01-07 23:00 UTC. 168 turns. |
+| Activity | Pings per tile per hour. 3,990 tiles have pings. 159,298 tile-hours. |
+| Pings on the board | 45,445,340. The script asserts that the activity sums to this number. |
+| Ports | 12 public port locations in the script. Each port moves to the tile with the most pings in its first ring. |
+
+`game.json` keys:
+
+| Key | Content |
+|---|---|
+| `res`, `dates`, `hours` | H3 resolution, first and last date, number of turns. |
+| `tiles` | `[h3, terrain, [lon, lat, ... 6 vertices]]`. Terrain codes: 0 deep water, 1 coastal water, 2 grassland, 3 forest, 4 hills, 5 desert, 6 tundra. |
+| `activity` | `[tile index, n_0, ..., n_167]` for each tile with pings. |
+| `ports` | `[name, tile index]`. |
+
+### 10.3 Game rules
+
+| Rule | Data behind it |
+|---|---|
+| Fog of war | A tile clears at the first turn that a ship is on the tile or on a next tile. Turn 1: 36.2 % of the water is explored. Turn 168: 83.6 %. |
+| Units | The 60 water tiles with the most pings in the turn show a ship. The ship size grows with the log of the pings. |
+| Traffic now | Water tiles with pings in the turn get a light tint. Five steps on a log scale. |
+| Port level | 1 to 5, from the pings so far in the port tile, on a log scale of the busiest port's week total. |
+
+<img src="docs/images/game-zoom.png" alt="Zoomed hex map of the northern Gulf of Mexico at turn 61: ships on the tiles near Houston and New Orleans, port markers at level 4" width="720">
+
+### 10.4 Controls
+
+| Control | Action |
+|---|---|
+| ▶ / ❚❚ | Play or pause. Play moves 4 turns per second. |
+| −1 / +1 | Go one turn back or forward. |
+| Slider | Go to a turn. |
+| Drag | Pan the map. |
+| Mouse wheel | Zoom at the pointer. |
+| Pointer on a tile | Show the terrain, the H3 index, the pings in this turn and in the week, and the turn of the first ship. |
+
+The page draws with Canvas 2D and needs no library. It loads only `game.json`.
+
+---
+
+## 11. Self-checks
 
 The project has no separate test suite. The scripts do these checks at each run. A run that completes is a passed test.
 
@@ -516,18 +579,20 @@ The project has no separate test suite. The scripts do these checks at each run.
 | `build_h3.py` | `quantile_breaks()` removes repeated breaks. |
 | `build_h3.py` | `score()` gives 0 at the two ends of the range. The middle wins. |
 | `build_h3.py` | The cell counts are equal to the total ping count. |
+| `build_game.py` | `terrain()` gives the expected codes for water, coast, tundra, and desert. The activity sums to the pings on the board. |
 | `build_points.py` | The slice counts are equal to the valid ping count. It also runs the `build_h3.py` checks when it imports that file. |
 | `serve.py` | `byte_range()` parses single, open, suffix, empty, multiple, and out-of-range `Range` headers correctly. Run `python3 -c "import serve"`. |
 
 ---
 
-## 11. Files
+## 12. Files
 
 | File | Purpose |
 |---|---|
 | `heatmap_marginals.py` | Makes `app/heatmap.html` with an inline SVG favicon. |
 | `build_h3.py` | Selects the H3 resolution. Writes `app/cells.parquet` and `app/meta.json`. Other scripts can import it: the build runs only in `main()`. |
 | `build_points.py` | Selects the slice resolution. Writes `app/points.parquet`. |
+| `build_game.py` | Makes the hex board and the hourly activity. Writes `app/game.json`. |
 | `serve.py` | Local web server with HTTP Range support. Serves `app/`. |
 | `fetch_ais_week.sh` | Downloads the AIS CSV files for 2020-01-01 to 2020-01-07 into `$AIS_DIR` (default `data/`). |
 | `app/index.html` | Landing page. Links to the four views. |
@@ -536,13 +601,14 @@ The project has no separate test suite. The scripts do these checks at each run.
 | `app/heatmap.html` | Heatmap (generated). |
 | `app/mosaic.html`, `app/mosaic.js` | Mosaic crossfilter app. |
 | `app/arcgis.html`, `app/arcgis.js` | ArcGIS crossfilter app. |
+| `app/game.html`, `app/game.js` | Strategy-game map. |
 | `docs/images/` | Images for this document. |
 | `CLAUDE.md` | Notes for Claude Code. |
 | `.gitignore` | Excludes `__pycache__/`, `data/`, `.DS_Store`, and `.claude/settings.local.json`. |
 
 ---
 
-## 12. Troubleshooting
+## 13. Troubleshooting
 
 | Symptom | Cause | Action |
 |---|---|---|
@@ -559,22 +625,23 @@ The project has no separate test suite. The scripts do these checks at each run.
 
 ---
 
-## 13. Repository
+## 14. Repository
 
 The project is a local git repository. The branch is `main`. The repository has no remote.
 
-The repository includes the generated files `app/cells.parquet`, `app/meta.json`, `app/points.parquet`, and `app/heatmap.html`. Thus, all views work without the AIS data. Each rebuild adds a new copy of the Parquet files (about 5 MB and 16 MB) to the history.
+The repository includes the generated files `app/cells.parquet`, `app/meta.json`, `app/points.parquet`, `app/game.json`, and `app/heatmap.html`. Thus, all views work without the AIS data. Each rebuild adds a new copy of the Parquet files (about 5 MB and 16 MB) to the history.
 
 The repository does not include the AIS CSV files. `fetch_ais_week.sh` downloads them again.
 
-### 13.1 Procedure: update after a data change
+### 14.1 Procedure: update after a data change
 
 1. Run `uv run heatmap_marginals.py`.
 2. Run `uv run build_h3.py`.
 3. Run `uv run build_points.py`.
-4. Copy the new numbers into sections 3, 4.3, 5.1, 6.5, 7.1, and 9.3 of this document.
-5. Make the images in `docs/images/` again.
-6. Run `git add -A`.
-7. Run `git commit`.
+4. Run `uv run build_game.py`.
+5. Copy the new numbers into sections 3, 4.3, 5.1, 6.5, 7.1, 9.3, 10.2, and 10.3 of this document.
+6. Make the images in `docs/images/` again.
+7. Run `git add -A`.
+8. Run `git commit`.
 
 The tables in this document are copies of the script output. The scripts do not update this document.
