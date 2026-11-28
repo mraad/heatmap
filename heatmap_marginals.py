@@ -9,7 +9,8 @@ from pathlib import Path
 import altair as alt
 import duckdb
 
-SRC = "$AIS_DIR/AIS_*.csv"
+from build_h3 import SRC  # one AIS_DIR rule for every script
+
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 HOURS = list(range(24))
 GRAY = "#9E9E9E"

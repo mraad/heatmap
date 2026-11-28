@@ -42,7 +42,7 @@ This document uses these terms. Each term has one meaning only.
 | DuckDB (Python) | Installed by `uv`. The build script installs the `h3` (community) and `spatial` extensions. |
 | Web browser | A current browser with WebGL. The map loads the SDK from `https://js.arcgis.com/5.2/`. |
 | Network | The browser needs internet access for the SDK, the basemap, the Vega scripts, Mosaic, and DuckDB-WASM (jsDelivr CDN). |
-| Data volume | The `data` volume must be mounted. The data is in `$AIS_DIR/`. |
+| Data folder | A folder with the AIS CSV files, about 4.7 GB for one week. Set `AIS_DIR` to this folder, or use `data/` in the project folder (section 3.2). Only the build scripts need it. The web views use the committed outputs. |
 
 The workspace `python3` does not have `duckdb` or `altair`. Do not run the scripts with `python3`. Use `uv run`.
 
@@ -52,7 +52,7 @@ The workspace `python3` does not have `duckdb` or `altair`. Do not run the scrip
 
 | Property | Value |
 |---|---|
-| Location | `$AIS_DIR/AIS_*.csv` (constant `SRC` in both scripts) |
+| Location | `$AIS_DIR/AIS_*.csv`. If `AIS_DIR` is not set, the location is `data/AIS_*.csv` in the project folder. `build_h3.py` sets `SRC`. The other scripts import it. |
 | Files now | `AIS_2020_01_01.csv` to `AIS_2020_01_07.csv`. Seven files, 4.7 GB in total. |
 | Pings | 48,734,843 |
 | Vessels | 20,234 |
@@ -79,10 +79,34 @@ The CSV files come from the NOAA / BOEM MarineCadastre archive. The data is free
 
 ### 3.2 Procedure: get the data
 
-1. Make sure that the `data` volume is mounted.
-2. Open a terminal in the project folder.
+You need about 4.7 GB of free disk space, `curl`, `unzip`, and `zsh` (macOS has them).
+
+1. Open a terminal in the project folder.
+2. Select the data folder. Do one of these:
+   - Use the default folder `data/` in the project folder. Do nothing. Git ignores `data/`.
+   - Use a different folder. Run `export AIS_DIR=/path/to/AIS`.
 3. Run `zsh fetch_ais_week.sh`.
-4. Wait for the line `DONE`.
+4. Wait for the line `DONE`. The download takes some minutes. The speed of your network controls the time.
+5. Run the build scripts in the same terminal, so that they use the same `AIS_DIR`.
+
+Example with a different folder:
+
+```
+export AIS_DIR=/Volumes/Data/AIS
+zsh fetch_ais_week.sh
+uv run heatmap_marginals.py
+uv run build_h3.py
+uv run build_points.py
+```
+
+To download a day by hand:
+
+1. Open `https://coast.noaa.gov/htdata/CMSP/AISDataHandler/2020/` in a web browser.
+2. Download `AIS_2020_01_01.zip`.
+3. Extract `AIS_2020_01_01.csv` into the data folder.
+4. Do steps 2 and 3 again for each day.
+
+The script does not overwrite files. Thus, you can stop it and start it again.
 
 The script does these steps for each day from 2020-01-01 to 2020-01-07:
 
@@ -505,7 +529,7 @@ The project has no separate test suite. The scripts do these checks at each run.
 | `build_h3.py` | Selects the H3 resolution. Writes `app/cells.parquet` and `app/meta.json`. Other scripts can import it: the build runs only in `main()`. |
 | `build_points.py` | Selects the slice resolution. Writes `app/points.parquet`. |
 | `serve.py` | Local web server with HTTP Range support. Serves `app/`. |
-| `fetch_ais_week.sh` | Downloads the AIS CSV files for 2020-01-01 to 2020-01-07 into the `data` volume. |
+| `fetch_ais_week.sh` | Downloads the AIS CSV files for 2020-01-01 to 2020-01-07 into `$AIS_DIR` (default `data/`). |
 | `app/index.html` | Landing page. Links to the four views. |
 | `app/map.html` | H3 map: page layout, styles, SDK script tag, and inline SVG favicon. |
 | `app/main.js` | H3 map: map, layer, renderer, popup, and info panel. |
@@ -514,7 +538,7 @@ The project has no separate test suite. The scripts do these checks at each run.
 | `app/arcgis.html`, `app/arcgis.js` | ArcGIS crossfilter app. |
 | `docs/images/` | Images for this document. |
 | `CLAUDE.md` | Notes for Claude Code. |
-| `.gitignore` | Excludes `__pycache__/`, `.DS_Store`, and `.claude/settings.local.json`. |
+| `.gitignore` | Excludes `__pycache__/`, `data/`, `.DS_Store`, and `.claude/settings.local.json`. |
 
 ---
 
@@ -529,7 +553,7 @@ The project has no separate test suite. The scripts do these checks at each run.
 | The layer loads, but no cells show. | The layer uses automatic geometry detection. | Set `geometryEncoding: { type: "wkb", field: "geometry" }`. |
 | The DuckDB CLI stops with `h3.duckdb_extension not found`. | A DuckDB upgrade removed the extension for the new version. | Run `duckdb -init /dev/null -c "INSTALL spatial; INSTALL h3 FROM community;"`. |
 | Pyright shows `Import "duckdb" could not be resolved`. | The workspace Python does not have the package. | No action. `uv` supplies the package at run time. |
-| DuckDB error `No files found that match the pattern`. | The `data` volume is not mounted. | Mount the volume. Run the script again. |
+| DuckDB error `No files found that match the pattern ".../AIS_*.csv"`. | The folder in the message has no AIS CSV files. `AIS_DIR` is not set, or it is set to the wrong folder. | Set `AIS_DIR` to the data folder, or run `fetch_ais_week.sh` (section 3.2). Run the script again. |
 | The build stops with `count variety is undefined`. | Each cell has 1 ping at all resolutions. | Use more data. |
 | The legend does not agree with the cells after a rebuild. | The browser shows a cached `meta.json`. | Use `serve.py`. It sends `Cache-Control: no-cache`. |
 
@@ -539,7 +563,7 @@ The project has no separate test suite. The scripts do these checks at each run.
 
 The project is a local git repository. The branch is `main`. The repository has no remote.
 
-The repository includes the generated files `app/cells.parquet`, `app/meta.json`, `app/points.parquet`, and `app/heatmap.html`. Thus, all views work without the `data` volume. Each rebuild adds a new copy of the Parquet files (about 5 MB and 16 MB) to the history.
+The repository includes the generated files `app/cells.parquet`, `app/meta.json`, `app/points.parquet`, and `app/heatmap.html`. Thus, all views work without the AIS data. Each rebuild adds a new copy of the Parquet files (about 5 MB and 16 MB) to the history.
 
 The repository does not include the AIS CSV files. `fetch_ais_week.sh` downloads them again.
 

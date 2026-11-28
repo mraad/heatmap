@@ -18,11 +18,14 @@ Writes app/cells.parquet (GeoParquet) and app/meta.json.
 """
 
 import json
+import os
 from pathlib import Path
 
 import duckdb
 
-SRC = "$AIS_DIR/AIS_*.csv"
+# Folder with the NOAA AIS_YYYY_MM_DD.csv files: env AIS_DIR, else ./data (where fetch_ais_week.sh writes by default).
+AIS_DIR = Path(os.environ.get("AIS_DIR") or Path(__file__).parent / "data").expanduser()
+SRC = str(AIS_DIR / "AIS_*.csv")
 RES = range(2, 10)  # candidate resolutions
 REF = 11  # fine reference grid (~29 m edge, near AIS GPS precision)
 APP = Path(__file__).parent / "app"

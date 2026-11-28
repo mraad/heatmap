@@ -30,7 +30,7 @@ python3 serve.py                            # serves app/ with HTTP Range suppor
 
 ## Data
 
-- Source glob `$AIS_DIR/AIS_*.csv` (external volume; must be mounted), hard-coded as `SRC` in both scripts. Holds 2020-01-01..07: 7 files, 4.7 GB, 48,734,843 rows, 20,234 vessels. `fetch_ais_week.sh` downloads them from NOAA MarineCadastre (`https://coast.noaa.gov/htdata/CMSP/AISDataHandler/<year>/AIS_YYYY_MM_DD.zip`, same format 2015–2024). All AIS data lives on data; there is no local copy.
+- Source glob `$AIS_DIR/AIS_*.csv`, default `./data/` (gitignored). `SRC` is defined once in `build_h3.py`; `heatmap_marginals.py` and `build_points.py` import it. Never hard-code a local data path; the repo is meant to be public. Holds 2020-01-01..07: 7 files, 4.7 GB, 48,734,843 rows, 20,234 vessels. `fetch_ais_week.sh` downloads them from NOAA MarineCadastre (`https://coast.noaa.gov/htdata/CMSP/AISDataHandler/<year>/AIS_YYYY_MM_DD.zip`, same format 2015–2024). `fetch_ais_week.sh` writes to `$AIS_DIR` too.
 - `BaseDateTime` is UTC. One row = one ping; count rows.
 - One week = every heatmap row populated (each row is one date). Monday 2020-01-06 has source gaps at 13 and 22–23 UTC. More daily files need no code change.
 - `build_h3.py` deletes pings with NULL or out-of-range LAT/LON (AIS uses 91/181 for "not available"; h3 hashes those to a wrong cell instead of failing). Its ping totals can thus be lower than the heatmap's.
@@ -63,7 +63,7 @@ python3 serve.py                            # serves app/ with HTTP Range suppor
 
 ## Crossfilter apps
 
-- `build_h3.py` is importable: its pipeline is in `main()`; `build_points.py` imports `score`, `REF`, `RES`, `SRC`, `APP`. Keep module level free of side effects except the asserts.
+- `build_h3.py` is importable: its pipeline is in `main()`; `build_points.py` imports `score`, `REF`, `RES`, `SRC`, `APP`; `heatmap_marginals.py` imports `SRC`. Keep module level free of side effects except the asserts.
 - `points.parquet` = (res-r cell centroid `lon`/`lat` FLOAT, `dow`, `hour` UTINYINT, `n`), sorted by dow, hour. r = MAUP argmax over (cell, dow, hour) slices (currently 7, 2,040,988 rows, 15.6 MB; res 6 ties within 0.001, so more data can flip it). No WKB column: `ParquetLayer` reads lon/lat with `geometryEncoding: {type: "location", xField, yField}`; WKB doubled the file.
 - CDN pins: `@uwdata/vgplot@0.35.1`, `@duckdb/duckdb-wasm@1.33.1-dev114.0` (the version mosaic-core 0.35.1 depends on; npm `latest` is a dev tag).
 - vgplot 0.35.1 quirks (in `mosaic.js`): interval/nearest interactors need `scale.invert`, which band scales lack (`t.invert is not a function`), so bars use linear scales with `x1: hour, x2: hour + 1`, and heatmap hover is a manual `pointermove` that calls `hover.update(...)`. A `raster` over 0 rows throws (`reading 'forEach'`), so `hover` has no `{empty: true}`; CSS hides the second `g[aria-label="image"]` while nothing is hovered. Raster color fills paint empty bins and a custom `colorRange` renders black, so rasters use constant fill + `fillOpacity: ln(1 + sum(n))`.
