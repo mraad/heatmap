@@ -54,11 +54,9 @@ The workspace `python3` does not have `duckdb` or `altair`. Do not run the scrip
 | Dates | 2020-01-01 (Wednesday) to 2020-01-07 (Tuesday). Each day of the week has data. |
 | Time zone | UTC (`BaseDateTime`) |
 | Columns used | `MMSI`, `BaseDateTime`, `LAT`, `LON` |
-| Extent | US waters: Atlantic, Gulf of Mexico, Pacific, Great Lakes, Mississippi River, Alaska, Hawaii, Puerto Rico. Some pings are near Guam (longitude 145 to 152). Some positions are far outside US waters (latitude −13 and 89). These positions are valid numbers. The scripts keep them. |
+| Extent | US waters: Atlantic, Gulf of Mexico, Pacific, Great Lakes, Mississippi River, Alaska, Hawaii, Puerto Rico. Some pings are near Guam (longitude 145 to 152). Some positions are far outside US waters (latitude −13, near 0, and 89). These positions are valid numbers. The scripts keep them. |
 
 The scripts read the files with a glob. To add more days, put more `AIS_*.csv` files in the folder. You do not change the code.
-
-Some pings have bad positions near latitude 0. The scripts keep these pings.
 
 AIS uses latitude 91 and longitude 181 for "position not available". `build_h3.py` removes pings with a latitude outside −90 to 90, a longitude outside −180 to 180, or no position. The script prints the number of removed pings. The heatmap does not use positions. Thus, `heatmap_marginals.py` keeps all pings.
 
@@ -91,7 +89,7 @@ The script does these steps for each day from 2020-01-01 to 2020-01-07:
 
 To get other days, change the dates in `fetch_ais_week.sh`.
 
-The build loads all pings into memory. One week of CSV files is about 5 GB on disk.
+The build loads all pings into memory. One week of CSV files is 4.7 GB on disk.
 
 ---
 
@@ -112,7 +110,10 @@ The script writes the HTML file next to the script. The working folder has no ef
 2. A SQL query counts pings per cell of the day × hour grid. The day is `isodow(BaseDateTime)` (1 = Monday, 7 = Sunday). The hour is `hour(BaseDateTime)` (0 to 23).
 3. The script prints the day totals and the hour totals.
 4. The script asserts that each set of totals is equal to the total ping count.
-5. Altair makes the chart and saves the HTML file.
+5. Altair makes the chart.
+6. The script adds an inline SVG favicon to the HTML head. Then it saves the HTML file.
+
+Run time for one week of data is about 2 seconds.
 
 ### 4.3 Output
 
@@ -144,6 +145,8 @@ The hourly counts are almost equal (1,952,543 to 2,106,562). The viridis scale s
 3. Read the score table in the output.
 4. Make sure that the output shows `wrote .../app/cells.parquet`.
 
+Run time for one week of data is about 5 seconds.
+
 The script writes two files:
 
 | File | Content |
@@ -155,7 +158,7 @@ The script writes two files:
 
 ```mermaid
 flowchart LR
-  CSV["AIS_*.csv<br/>7.04 M pings"] --> P["table p<br/>MMSI, LAT, LON, BaseDateTime"]
+  CSV["AIS_*.csv<br/>48.7 M pings"] --> P["table p<br/>MMSI, LAT, LON, BaseDateTime"]
   P --> Q["table q<br/>res-11 cell, MMSI, count"]
   Q --> F["table f<br/>res-11 cell, count"]
   F --> G["table g<br/>parent cells, res 2..9"]
@@ -387,6 +390,7 @@ The project has no separate test suite. The scripts do these checks at each run.
 |---|---|
 | `heatmap_marginals.py` | The day totals are equal to the total ping count. |
 | `heatmap_marginals.py` | The hour totals are equal to the total ping count. |
+| `heatmap_marginals.py` | The Altair HTML has a `<head>` tag for the favicon. |
 | `build_h3.py` | `ring()` keeps the antimeridian cell `851659affffffff` in one piece. |
 | `build_h3.py` | `quantile_breaks()` removes repeated breaks. |
 | `build_h3.py` | `score()` gives 0 at the two ends of the range. The middle wins. |
@@ -407,6 +411,7 @@ The project has no separate test suite. The scripts do these checks at each run.
 | `app/main.js` | Map, layer, renderer, popup, and info panel. |
 | `docs/images/` | Images for this document. |
 | `CLAUDE.md` | Notes for Claude Code. |
+| `.gitignore` | Excludes `__pycache__/`, `.DS_Store`, and `.claude/settings.local.json`. |
 
 ---
 
@@ -424,3 +429,24 @@ The project has no separate test suite. The scripts do these checks at each run.
 | DuckDB error `No files found that match the pattern`. | The `data` volume is not mounted. | Mount the volume. Run the script again. |
 | The build stops with `count variety is undefined`. | Each cell has 1 ping at all resolutions. | Use more data. |
 | The legend does not agree with the cells after a rebuild. | The browser shows a cached `meta.json`. | Use `serve.py`. It sends `Cache-Control: no-cache`. |
+
+---
+
+## 12. Repository
+
+The project is a local git repository. The branch is `main`. The repository has no remote.
+
+The repository includes the generated files `app/cells.parquet`, `app/meta.json`, and `heatmap_marginals.html`. Thus, the map and the heatmap work without the `data` volume. Each rebuild adds a new copy of `app/cells.parquet` (about 5 MB) to the history.
+
+The repository does not include the AIS CSV files. `fetch_ais_week.sh` downloads them again.
+
+### 12.1 Procedure: update after a data change
+
+1. Run `uv run heatmap_marginals.py`.
+2. Run `uv run build_h3.py`.
+3. Copy the new numbers into sections 3, 4.3, 5.1, 6.5, and 7.1 of this document.
+4. Make the images in `docs/images/` again.
+5. Run `git add -A`.
+6. Run `git commit`.
+
+The tables in this document are copies of the script output. The scripts do not update this document.
