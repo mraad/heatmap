@@ -1,0 +1,426 @@
+# AIS heatmap and H3 map
+
+This project makes two visualizations of AIS vessel pings:
+
+1. A day-of-week × hour heatmap with marginal bar charts (`heatmap_marginals.html`).
+2. A web map of pings per H3 cell (`app/`).
+
+DuckDB reads the source CSV files. Python scripts make the outputs. The web map uses the ArcGIS Maps SDK for JavaScript 5.2.
+
+<img src="docs/images/map-overview.png" alt="Web map: AIS pings per H3 cell, resolution 6, United States waters" width="720">
+
+---
+
+## 1. Terms
+
+This document uses these terms. Each term has one meaning only.
+
+| Term | Meaning |
+|---|---|
+| Ping | One row in the AIS CSV file. One ping is one vessel position at one time. |
+| Vessel | One unique `MMSI` value. |
+| H3 | A global grid of hexagons. Each hexagon has a 64-bit index. |
+| Cell | One H3 hexagon. |
+| Resolution | The H3 cell size, 0 (largest) to 15 (smallest). Each resolution step divides one cell into about 7 child cells. |
+| Reference grid | H3 resolution 11 (`REF`). The edge length is about 29 m. The scripts use it as the fine grid. |
+| MAUP | Modifiable Areal Unit Problem. Results change when the cell size changes. |
+| GeoParquet | A Parquet file with a geometry column in WKB and a `geo` metadata key. |
+
+---
+
+## 2. Requirements
+
+| Item | Version or note |
+|---|---|
+| `uv` | Runs the Python scripts. Each script declares its dependencies in a PEP 723 header. |
+| Python | 3.11 or later. |
+| DuckDB (Python) | Installed by `uv`. The build script installs the `h3` (community) and `spatial` extensions. |
+| Web browser | A current browser with WebGL. The map loads the SDK from `https://js.arcgis.com/5.2/`. |
+| Network | The browser needs internet access for the SDK, the basemap, and the Vega scripts. |
+| Data volume | The `data` volume must be mounted. The data is in `$AIS_DIR/`. |
+
+The workspace `python3` does not have `duckdb` or `altair`. Do not run the scripts with `python3`. Use `uv run`.
+
+---
+
+## 3. Source data
+
+| Property | Value |
+|---|---|
+| Location | `$AIS_DIR/AIS_*.csv` (constant `SRC` in both scripts) |
+| Files now | `AIS_2020_01_01.csv` to `AIS_2020_01_07.csv`. Seven files, 4.7 GB in total. |
+| Pings | 48,734,843 |
+| Vessels | 20,234 |
+| Dates | 2020-01-01 (Wednesday) to 2020-01-07 (Tuesday). Each day of the week has data. |
+| Time zone | UTC (`BaseDateTime`) |
+| Columns used | `MMSI`, `BaseDateTime`, `LAT`, `LON` |
+| Extent | US waters: Atlantic, Gulf of Mexico, Pacific, Great Lakes, Mississippi River, Alaska, Hawaii, Puerto Rico. Some pings are near Guam (longitude 145 to 152). Some positions are far outside US waters (latitude −13 and 89). These positions are valid numbers. The scripts keep them. |
+
+The scripts read the files with a glob. To add more days, put more `AIS_*.csv` files in the folder. You do not change the code.
+
+Some pings have bad positions near latitude 0. The scripts keep these pings.
+
+AIS uses latitude 91 and longitude 181 for "position not available". `build_h3.py` removes pings with a latitude outside −90 to 90, a longitude outside −180 to 180, or no position. The script prints the number of removed pings. The heatmap does not use positions. Thus, `heatmap_marginals.py` keeps all pings.
+
+### 3.1 Data source
+
+The CSV files come from the NOAA / BOEM MarineCadastre archive. The data is free. It covers US waters.
+
+| Item | Value |
+|---|---|
+| Archive folder | `https://coast.noaa.gov/htdata/CMSP/AISDataHandler/<year>/` |
+| File name | `AIS_YYYY_MM_DD.zip`. One zip file per day. The zip holds one CSV file. |
+| File size | About 250 MB (zip). About 700 MB (CSV). |
+| Years with this format | 2015 to 2024. The years 2009 to 2014 use a different layout (monthly files per UTM zone). The scripts do not read that layout. |
+| Overview page | `https://hub.marinecadastre.gov/pages/vesseltraffic` |
+
+### 3.2 Procedure: get the data
+
+1. Make sure that the `data` volume is mounted.
+2. Open a terminal in the project folder.
+3. Run `zsh fetch_ais_week.sh`.
+4. Wait for the line `DONE`.
+
+The script does these steps for each day from 2020-01-01 to 2020-01-07:
+
+1. It skips the day if the CSV file is already in the data folder.
+2. It downloads the zip file. It tries again up to 5 times if the download fails.
+3. It extracts the CSV file into the data folder.
+4. It deletes the zip file.
+5. It compares the CSV header with the expected header. It stops if the header is different.
+
+To get other days, change the dates in `fetch_ais_week.sh`.
+
+The build loads all pings into memory. One week of CSV files is about 5 GB on disk.
+
+---
+
+## 4. Heatmap
+
+### 4.1 Procedure: make the heatmap
+
+1. Open a terminal in the project folder.
+2. Run `uv run heatmap_marginals.py`.
+3. Read the day totals and the hour totals in the output.
+4. Open `heatmap_marginals.html` in a web browser.
+
+The script writes the HTML file next to the script. The working folder has no effect on the output path.
+
+### 4.2 What the script does
+
+1. DuckDB reads the CSV files one time into table `t`.
+2. A SQL query counts pings per cell of the day × hour grid. The day is `isodow(BaseDateTime)` (1 = Monday, 7 = Sunday). The hour is `hour(BaseDateTime)` (0 to 23).
+3. The script prints the day totals and the hour totals.
+4. The script asserts that each set of totals is equal to the total ping count.
+5. Altair makes the chart and saves the HTML file.
+
+### 4.3 Output
+
+<img src="docs/images/heatmap.png" alt="Heatmap: pings per day of week and hour, with marginal bars" width="720">
+
+| Part | Specification |
+|---|---|
+| Center | `mark_rect`. X axis is `hour:O`. Y axis is the day. Color scheme is `viridis`. |
+| Top | Bar chart of pings per hour. |
+| Right | Horizontal bar chart of pings per day. |
+| Layout | `alt.vconcat(top, alt.hconcat(heat, right))`. The top chart has the heatmap width. The right chart has the heatmap height. |
+| Bar color | `#9E9E9E` for both marginal charts. |
+| Day order | Monday to Sunday (fixed domain `DAYS`). The order is not alphabetical. |
+
+The source data has seven days (2020-01-01 to 2020-01-07). Thus, each row of the heatmap has data. Each row shows one date only.
+
+Monday (2020-01-06) has low counts at 13:00, 22:00, and 23:00 UTC. The source files have fewer pings at these hours.
+
+The hourly counts are almost equal (1,952,543 to 2,106,562). The viridis scale stretches this small range across all colors. Small differences look large.
+
+---
+
+## 5. H3 map data
+
+### 5.1 Procedure: make the map data
+
+1. Open a terminal in the project folder.
+2. Run `uv run build_h3.py`.
+3. Read the score table in the output.
+4. Make sure that the output shows `wrote .../app/cells.parquet`.
+
+The script writes two files:
+
+| File | Content |
+|---|---|
+| `app/cells.parquet` | GeoParquet. One row per cell. Size is about 5.3 MB (96,307 cells). |
+| `app/meta.json` | Resolution, totals, date range, class breaks, colors, and the score table. |
+
+### 5.2 Data flow
+
+```mermaid
+flowchart LR
+  CSV["AIS_*.csv<br/>7.04 M pings"] --> P["table p<br/>MMSI, LAT, LON, BaseDateTime"]
+  P --> Q["table q<br/>res-11 cell, MMSI, count"]
+  Q --> F["table f<br/>res-11 cell, count"]
+  F --> G["table g<br/>parent cells, res 2..9"]
+  G --> S["score per resolution<br/>V, P, Score"]
+  S --> R["chosen resolution"]
+  Q --> C["table cells<br/>h3, pings, vessels, geometry"]
+  R --> C
+  C --> GP["app/cells.parquet"]
+  S --> M["app/meta.json"]
+```
+
+1. DuckDB reads the CSV files one time into table `p`. The script removes pings with no valid position.
+2. The script calculates the reference cell (resolution 11) of each ping one time. Table `q` keeps the reference cell, the `MMSI`, and the ping count.
+3. Table `f` keeps the ping count per reference cell.
+4. Table `g` keeps the ping count per parent cell for each candidate resolution (2 to 9). The parent comes from `h3_cell_to_parent`.
+5. The script calculates the score of each candidate resolution (section 6).
+6. The script selects the resolution with the highest score.
+7. Table `cells` keeps one row per cell at the selected resolution: the H3 index, the pings, the vessels, and the polygon.
+8. DuckDB writes table `cells` to `app/cells.parquet`.
+
+### 5.3 Cell assignment
+
+The script puts a ping in the parent of its reference cell. It does not hash the ping again at the selected resolution.
+
+Reason: H3 child cells do not fill their parent cell exactly. For the 2020-01-01 data, a direct hash at resolution 6 gives 37,298 cells. The parent method gives 38,314 cells. The score uses the parent method. The map must use the same method. Thus, the map cell count is equal to the cell count in the score table.
+
+The position error of this method is less than one reference cell (about 29 m).
+
+---
+
+## 6. Resolution selection (MAUP)
+
+### 6.1 Problem
+
+The cell size changes the pattern on the map:
+
+- Large cells hide detail. The map becomes smooth.
+- Small cells hold very few pings. Most cells show 1 ping. The counts do not show a pattern.
+
+The script calculates an evaluation score for each candidate resolution. The score balances two metrics.
+
+### 6.2 Metric V: point count variety
+
+V shows how much the cell counts vary. V favors large cells.
+
+1. Put each cell count `n` in a log2 class: `floor(log2(n))`.
+2. Calculate the Shannon entropy of the class distribution. DuckDB function: `entropy()`.
+3. Divide the entropy by `log2(K)`. `K` is the number of log2 classes at the coarsest candidate.
+
+V is 0 when all cells have the same class. V is near 1 when the cells spread equally across all classes. The same `K` applies to all resolutions. Thus, the V values are comparable.
+
+V does not count empty cells. The number of empty cells depends on the area around the data. That area has no fixed size.
+
+### 6.3 Metric P: pattern preservation
+
+P shows how much fine detail a resolution keeps. P favors small cells.
+
+The reference grid is resolution 11. Replace each reference cell count with the mean count of its parent cell. P is the part of the sum of squares that stays:
+
+```
+P(r) = Σ n_r²  /  ( 7^(11 − r) · Σ n_11² )
+```
+
+- `n_r` is the ping count of a cell at resolution `r`.
+- `n_11` is the ping count of a reference cell.
+- `7^(11 − r)` is the number of reference cells in one cell at resolution `r`.
+
+P is 1 at resolution 11. P decreases by about 7 times for each coarser resolution. The script uses `log10(P)`.
+
+The 12 H3 pentagons have 6 children, not 7. The formula ignores this. The pentagons are in open ocean. The error is very small.
+
+### 6.4 Score
+
+1. Scale V to 0–1 across the candidates (min-max). The result is `Vn`.
+2. Scale `log10(P)` to 0–1 across the candidates (min-max). The result is `Pn`.
+3. Calculate `Score = Vn × Pn`.
+4. Select the resolution with the highest score.
+
+The product is 0 at the two ends of the range. Thus, a high score needs a balance of the two metrics.
+
+<img src="docs/images/maup-score.png" alt="Chart: Vn decreases and Pn increases with resolution; the score peaks at resolution 6" width="640">
+
+### 6.5 Result (2020-01-01 to 2020-01-07)
+
+| Res | Cells | V | log10 P | Vn | Pn | Score |
+|---|---|---|---|---|---|---|
+| 2 | 388 | 0.944 | −4.68 | 1.00 | 0.00 | 0.000 |
+| 3 | 1,477 | 0.921 | −4.16 | 0.96 | 0.15 | 0.142 |
+| 4 | 5,976 | 0.875 | −3.68 | 0.89 | 0.28 | 0.251 |
+| 5 | 24,469 | 0.806 | −3.24 | 0.77 | 0.41 | 0.316 |
+| **6** | **96,307** | **0.718** | **−2.72** | **0.63** | **0.56** | **0.352** |
+| 7 | 357,136 | 0.612 | −2.22 | 0.46 | 0.70 | 0.319 |
+| 8 | 1,162,998 | 0.477 | −1.70 | 0.24 | 0.84 | 0.203 |
+| 9 | 2,702,695 | 0.329 | −1.15 | 0.00 | 1.00 | 0.000 |
+
+The 2020-01-01 data alone also gives resolution 6 (score 0.324, 38,314 cells).
+
+The script selects resolution 6. A resolution-6 cell has an area of about 36 km².
+
+### 6.6 Limits of the score
+
+- Min-max scaling uses the candidate range (`RES = range(2, 10)`). A different range can change the selected resolution.
+- The scores of resolutions 5 and 7 are near the score of resolution 6 (difference 0.03 to 0.04).
+- If each cell has 1 ping at all resolutions, V has no value. The script stops with this message: `Every cell holds 1 ping at every candidate resolution, so count variety is undefined. Use more data.`
+
+---
+
+## 7. GeoParquet file
+
+### 7.1 Schema
+
+| Column | Parquet type | Content |
+|---|---|---|
+| `h3` | `BYTE_ARRAY` (String) | H3 index as a hexadecimal string, for example `86446cc57ffffff`. |
+| `pings` | `INT32` | Ping count in the cell. |
+| `vessels` | `INT32` | Number of different `MMSI` values in the cell. |
+| `geometry` | `BYTE_ARRAY` | Cell polygon as ISO WKB, little-endian, longitude/latitude (WGS84). |
+
+The file has this `geo` metadata (GeoParquet 1.0.0):
+
+```json
+{"version":"1.0.0","primary_column":"geometry",
+ "columns":{"geometry":{"encoding":"WKB","geometry_types":["Polygon"],
+ "bbox":[-179.5913,-12.9996,152.4226,88.9517]}}}
+```
+
+### 7.2 How the script writes the file
+
+1. The script reads the cell boundary as WKT: `h3_cell_to_boundary_wkt`.
+2. The function `ring()` moves the points of a cell that crosses the antimeridian. It adds 360 to each negative longitude. Thus, the cell stays one piece.
+3. The function `ring()` rounds each coordinate to 4 decimals (about 11 m).
+4. DuckDB `spatial` converts the WKT to a `GEOMETRY` value: `ST_GeomFromText`.
+5. DuckDB writes the file: `COPY cells TO 'app/cells.parquet' (FORMAT parquet, COMPRESSION gzip)`.
+
+DuckDB `spatial` writes the WKB column and the `geo` metadata. The script does not write the metadata itself.
+
+### 7.3 Compression
+
+Sizes for the 2020-01-01 data (38,314 cells):
+
+| Codec | File size | ArcGIS `ParquetLayer` |
+|---|---|---|
+| zstd | 1.9 MB | Not supported |
+| gzip | 2.1 MB | Supported (used) |
+| snappy | 3.2 MB | Supported |
+
+For comparison, the same cells as GeoJSON were 9.6 MB. All sizes in this table are MiB.
+
+---
+
+## 8. Web map
+
+### 8.1 Procedure: start the web map
+
+1. Open a terminal in the project folder.
+2. Run `python3 serve.py`.
+3. Open `http://localhost:8765/` in a web browser.
+4. Push `Ctrl+C` in the terminal to stop the server.
+
+Do not open `app/index.html` from the file system. The browser does not load module scripts from `file://`.
+
+Do not use `python3 -m http.server`. That server ignores HTTP Range requests. `ParquetLayer` reads the file with Range requests. With `http.server`, the layer stops with `Failed to parse file`.
+
+`serve.py` uses the Python standard library only. It adds Range support (`206 Partial Content`) to `http.server`. It also sends `Cache-Control: no-cache` with each file. Thus, after a rebuild, the browser does not show an old `meta.json` with the new cells. To use a different port, run `python3 serve.py 9000`.
+
+### 8.2 Map components
+
+<img src="docs/images/map-popup.png" alt="Web map zoomed to Houston and Galveston, with an open cell popup" width="720">
+
+| Component | Content |
+|---|---|
+| Basemap | Esri `Canvas/World_Dark_Gray_Base` tile service. This service does not need an API key. The `arcgis/*` basemap styles need an API key. |
+| Cell layer | `ParquetLayer` with `app/cells.parquet`. Opacity 0.85. |
+| Renderer | `class-breaks` on field `pings`. Eight quantile classes from `meta.json`. Each class holds about the same number of cells. Colors are viridis. |
+| Popup | Title is the H3 index. Fields are `AIS pings` and `Distinct vessels (MMSI)`. |
+| Info panel (top right) | Date range, totals, selected resolution, and the score of each candidate resolution. The selected resolution is yellow. |
+| Legend (bottom right) | Class ranges of the renderer. |
+| Zoom (top left) | Zoom in and zoom out buttons. |
+
+### 8.3 Load sequence (`app/main.js`)
+
+1. The script loads the SDK modules and `meta.json` at the same time (`Promise.all`).
+2. The script makes the class breaks from `meta.min`, `meta.breaks`, and `meta.colors`.
+3. The script makes the `ParquetLayer`.
+4. The script sets the basemap.
+5. The script waits for the view (`viewOnReady`).
+6. The script adds the layer to the map.
+7. The script writes the info panel.
+
+### 8.4 `ParquetLayer` settings
+
+```js
+new ParquetLayer({
+  data: new ParquetFilesData({ urls: [new URL("./cells.parquet", location.href).href] }),
+  geometryEncoding: { type: "wkb", field: "geometry" },
+  geometryType: "polygon",
+  spatialReference: { wkid: 4326 },
+  ...
+});
+```
+
+Set the WKB encoding explicitly. With automatic detection from the `geo` metadata (SDK 5.2.9), the layer reports the polygon type, but the geometry of each feature is `null`. The layer then shows nothing.
+
+Use `data` with `ParquetFilesData`. The `urls` property of `ParquetLayer` is deprecated since SDK 5.1.
+
+### 8.5 `meta.json` contract
+
+`build_h3.py` writes `meta.json`. `app/main.js` reads it. If you rename a key, change both files.
+
+| Key | Type | Content |
+|---|---|---|
+| `resolution` | integer | Selected H3 resolution. |
+| `pings` | integer | Total ping count. |
+| `vessels` | integer | Total vessel count. |
+| `cells` | integer | Cell count at the selected resolution. |
+| `dates` | [string, string] | First and last date (UTC), `YYYY-MM-DD`. |
+| `min` | integer | Smallest cell count. Lower edge of the first class. |
+| `breaks` | integer[] | Quantile class breaks. Repeated values are removed. |
+| `colors` | string[] | One color per class (`breaks` length + 1). |
+| `scores` | object[] | One object per candidate: `r`, `cells`, `S`. |
+
+---
+
+## 9. Self-checks
+
+The project has no separate test suite. The scripts do these checks at each run. A run that completes is a passed test.
+
+| Script | Check |
+|---|---|
+| `heatmap_marginals.py` | The day totals are equal to the total ping count. |
+| `heatmap_marginals.py` | The hour totals are equal to the total ping count. |
+| `build_h3.py` | `ring()` keeps the antimeridian cell `851659affffffff` in one piece. |
+| `build_h3.py` | `quantile_breaks()` removes repeated breaks. |
+| `build_h3.py` | `score()` gives 0 at the two ends of the range. The middle wins. |
+| `build_h3.py` | The cell counts are equal to the total ping count. |
+| `serve.py` | `byte_range()` parses single, open, suffix, empty, multiple, and out-of-range `Range` headers correctly. Run `python3 -c "import serve"`. |
+
+---
+
+## 10. Files
+
+| File | Purpose |
+|---|---|
+| `heatmap_marginals.py` | Makes `heatmap_marginals.html` with an inline SVG favicon. |
+| `build_h3.py` | Selects the H3 resolution. Writes `app/cells.parquet` and `app/meta.json`. |
+| `serve.py` | Local web server with HTTP Range support. Serves `app/`. |
+| `fetch_ais_week.sh` | Downloads the AIS CSV files for 2020-01-01 to 2020-01-07 into the `data` volume. |
+| `app/index.html` | Page layout, styles, SDK script tag, and inline SVG favicon. |
+| `app/main.js` | Map, layer, renderer, popup, and info panel. |
+| `docs/images/` | Images for this document. |
+| `CLAUDE.md` | Notes for Claude Code. |
+
+---
+
+## 11. Troubleshooting
+
+| Symptom | Cause | Action |
+|---|---|---|
+| `ModuleNotFoundError: No module named 'duckdb'` | You ran the script with `python3`. | Run the script with `uv run`. |
+| The map page is blank. | You opened `index.html` from `file://`. | Start `serve.py`. Open `http://localhost:8765/`. |
+| `ParquetLayer` error: `Failed to parse file`, `InvalidRangeRequest` | The server does not support Range requests. | Use `serve.py`. |
+| `ParquetLayer` error: `Compression codec zstd is unsupported` | The Parquet file uses zstd. | Write the file with `COMPRESSION gzip` or `snappy`. |
+| The layer loads, but no cells show. | The layer uses automatic geometry detection. | Set `geometryEncoding: { type: "wkb", field: "geometry" }`. |
+| The DuckDB CLI stops with `h3.duckdb_extension not found`. | A DuckDB upgrade removed the extension for the new version. | Run `duckdb -init /dev/null -c "INSTALL spatial; INSTALL h3 FROM community;"`. |
+| Pyright shows `Import "duckdb" could not be resolved`. | The workspace Python does not have the package. | No action. `uv` supplies the package at run time. |
+| DuckDB error `No files found that match the pattern`. | The `data` volume is not mounted. | Mount the volume. Run the script again. |
+| The build stops with `count variety is undefined`. | Each cell has 1 ping at all resolutions. | Use more data. |
+| The legend does not agree with the cells after a rebuild. | The browser shows a cached `meta.json`. | Use `serve.py`. It sends `Cache-Control: no-cache`. |
